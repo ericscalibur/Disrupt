@@ -13,9 +13,13 @@ This guide covers migrating Disrupt Portal from local to a production VPS with H
 ## 1. Install Dependencies on the VPS
 
 ```bash
-# Node.js 20
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+# Node.js 22 (Node 20 is end-of-life and gets no security fixes)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
+node -v   # must print v22.24.0 or newer
+
+# Already running Disrupt on Node 20? Run the two lines above, then
+# `npm ci --omit=dev` in the Disrupt folder and `pm2 restart all`.
 
 # Nginx
 sudo apt install -y nginx

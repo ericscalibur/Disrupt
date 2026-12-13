@@ -14,6 +14,10 @@ const { authenticateToken } = require("../middleware/auth");
 
 // Pre-computed hash compared against when an email is unknown, so a failed login
 // takes the same time whether or not the account exists (anti-enumeration).
+// Refresh tokens are stored as SHA-256 digests so a leaked database copy
+// cannot be replayed as live sessions.
+const hashToken = (t) => require("crypto").createHash("sha256").update(String(t)).digest("hex");
+
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync("disrupt-dummy-password", 10);
 
 const loginRateLimit = rateLimit({
@@ -97,7 +101,7 @@ router.post("/login", loginRateLimit, validate(schemas.login), async (req, res) 
     });
 
     // Store refresh token in DB
-    db.prepare("INSERT OR REPLACE INTO refresh_tokens (token, userId, createdAt) VALUES (?, ?, ?)").run(refreshToken, user.id, new Date().toISOString());
+    db.prepare("INSERT OR REPLACE INTO refresh_tokens (token, userId, createdAt) VALUES (?, ?, ?)").run(hashToken(refreshToken), user.id, new Date().toISOString());
 
     // Set refresh token as HttpOnly cookie
     res.cookie("refreshToken", refreshToken, {
@@ -153,7 +157,7 @@ router.post("/refresh", (req, res) => {
       .json({ success: false, message: "No refresh token provided" });
   }
 
-  if (!db.prepare("SELECT token FROM refresh_tokens WHERE token = ?").get(refreshToken)) {
+  if (!db.prepare("SELECT token FROM refresh_tokens WHERE token = ?").get(hashToken(refreshToken))) {
     return res
       .status(403)
       .json({ success: false, message: "Invalid refresh token" });
@@ -169,7 +173,7 @@ router.post("/refresh", (req, res) => {
     // Re-validate user exists and use live role/department (not stale JWT payload)
     const user = db.prepare("SELECT id, email, role, department FROM users WHERE id = ?").get(decoded.id);
     if (!user) {
-      db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(refreshToken);
+      db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(hashToken(refreshToken));
       return res.status(403).json({ success: false, message: "User not found" });
     }
 
@@ -185,9 +189,9 @@ router.post("/refresh", (req, res) => {
 
     // Atomically rotate: only one concurrent request wins the DELETE
     const rotated = db.transaction(() => {
-      const result = db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(refreshToken);
+      const result = db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(hashToken(refreshToken));
       if (result.changes === 0) return false;
-      db.prepare("INSERT INTO refresh_tokens (token, userId, createdAt) VALUES (?, ?, ?)").run(newRefreshToken, user.id, new Date().toISOString());
+      db.prepare("INSERT INTO refresh_tokens (token, userId, createdAt) VALUES (?, ?, ?)").run(hashToken(newRefreshToken), user.id, new Date().toISOString());
       return true;
     })();
 
@@ -210,7 +214,7 @@ router.post("/refresh", (req, res) => {
 router.post("/logout", (req, res) => {
   const refreshToken = req.cookies.refreshToken;
   if (refreshToken) {
-    db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(refreshToken);
+    db.prepare("DELETE FROM refresh_tokens WHERE token = ?").run(hashToken(refreshToken));
   }
   res.clearCookie("refreshToken");
   res.sendStatus(204);
@@ -292,7 +296,7 @@ router.post("/change-password", authenticateToken, validate(schemas.changePasswo
     // Revoke all OTHER sessions (a stolen token shouldn't survive a password change),
     // but keep the caller's current session alive.
     const currentRefresh = req.cookies?.refreshToken || null;
-    db.prepare("DELETE FROM refresh_tokens WHERE userId = ? AND token IS NOT ?").run(user.id, currentRefresh);
+    db.prepare("DELETE FROM refresh_tokens WHERE userId = ? AND token IS NOT ?").run(user.id, currentRefresh ? hashToken(currentRefresh) : null);
 
     logger.info({ email: user.email }, "password changed");
     res.json({ success: true, message: "Password changed successfully." });

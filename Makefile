@@ -30,7 +30,7 @@ $(PKG_ID).s9pk: start9/manifest.yaml instructions.md icon.png LICENSE docker-ima
 docker-images/x86_64.tar: Dockerfile start9/*.sh package.json
 	chmod +x start9/*.sh
 	mkdir -p docker-images
-	docker buildx build --tag start9/$(PKG_ID)/main:$(PKG_VERSION) \
+	docker buildx build --pull --tag start9/$(PKG_ID)/main:$(PKG_VERSION) \
 		--platform=linux/amd64 -o type=docker,dest=docker-images/x86_64.tar .
 
 verify: $(PKG_ID).s9pk

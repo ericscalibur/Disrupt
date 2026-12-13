@@ -5,11 +5,29 @@ const router = express.Router();
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
-const { fromFile } = require("file-type");
 const db = require("../db");
 const logger = require("../logger");
 const { authenticateToken, authorizeRoles } = require("../middleware/auth");
 const { upload, UPLOAD_DIR } = require("../middleware/upload");
+
+// Identify an upload by its first bytes. Only the four allowed formats are
+// recognised; anything else returns null. Reads a fixed 12 bytes, so no
+// crafted file can make it loop or read further (file-type <21.3.1 could be
+// hung by a malformed ASF header, GHSA-5v7r-6r5c-r473).
+async function sniffMime(filePath) {
+  const fh = await fs.promises.open(filePath, "r");
+  try {
+    const b = Buffer.alloc(12);
+    const { bytesRead } = await fh.read(b, 0, 12, 0);
+    if (bytesRead >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+    if (bytesRead >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+    if (bytesRead >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+    if (bytesRead >= 5 && b.toString("latin1", 0, 5) === "%PDF-") return "application/pdf";
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
 
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 
@@ -24,8 +42,9 @@ router.post(
     }
 
     // Validate magic bytes — don't trust Content-Type header alone
-    const detected = await fromFile(req.file.path);
-    if (!detected || !ALLOWED_MIME_TYPES.has(detected.mime)) {
+    let mime = null;
+    try { mime = await sniffMime(req.file.path); } catch { mime = null; }
+    if (!mime || !ALLOWED_MIME_TYPES.has(mime)) {
       fs.unlink(req.file.path, () => {});
       return res.status(400).json({ success: false, message: "File content does not match an allowed type." });
     }
@@ -39,7 +58,7 @@ router.post(
         id: receiptId,
         filename: req.file.filename,
         originalName: req.file.originalname,
-        mimeType: detected.mime,
+        mimeType: mime,
         sizeBytes: req.file.size,
         uploadedBy: req.user.email,
         uploadedAt: new Date().toISOString(),

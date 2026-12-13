@@ -1,5 +1,7 @@
 # Disrupt Portal — StartOS container
-FROM node:20-alpine
+# Pinned to the patch release (Node 20 is end-of-life). 22.24.0 carries the
+# 2026-12-09 security fixes; bump deliberately, never float.
+FROM node:22.24.0-alpine
 
 WORKDIR /app
 
@@ -12,7 +14,7 @@ RUN apk add --no-cache curl yq bash sqlite su-exec
 # installed temporarily and removed to keep the image small
 COPY package*.json ./
 RUN apk add --no-cache --virtual .build-deps python3 make g++ && \
-    npm install --production && \
+    npm ci --omit=dev && \
     apk del .build-deps
 
 # Copy application

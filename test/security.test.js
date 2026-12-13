@@ -74,7 +74,7 @@ describe("Refresh-token revocation", () => {
     const hash = await bcrypt.hash(password, 1);
     db.prepare(`INSERT OR REPLACE INTO users (id, name, email, password, role, department, lightningAddress, dateAdded)
       VALUES ('cp-user','CP','cp@test.com',?, 'Employee','Engineering','cp@getalby.com','2024-01-01')`).run(hash);
-    db.prepare("INSERT INTO refresh_tokens (token, userId, createdAt) VALUES ('cur','cp-user','t'),('other','cp-user','t')").run();
+    db.prepare("INSERT INTO refresh_tokens (token, userId, createdAt) VALUES (?, 'cp-user','t'),('other','cp-user','t')").run(require("crypto").createHash("sha256").update("cur").digest("hex"));
 
     const access = tok({ id: "cp-user", email: "cp@test.com", role: "Employee", department: "Engineering" });
     const res = await request(app).post("/api/change-password")
@@ -83,7 +83,7 @@ describe("Refresh-token revocation", () => {
       .send({ currentPassword: password, newPassword: "BrandNew9#" });
     assert.equal(res.status, 200);
 
-    assert.ok(db.prepare("SELECT 1 FROM refresh_tokens WHERE token='cur'").get(), "current session kept");
+    assert.ok(db.prepare("SELECT 1 FROM refresh_tokens WHERE token=?").get(require("crypto").createHash("sha256").update("cur").digest("hex")), "current session kept");
     assert.equal(db.prepare("SELECT 1 FROM refresh_tokens WHERE token='other'").get(), undefined, "other session revoked");
   });
 

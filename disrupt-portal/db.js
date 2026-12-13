@@ -152,6 +152,13 @@ if (!existingUserCols.includes("btcAddress")) db.exec("ALTER TABLE users ADD COL
 
 const existingRtCols = db.prepare("PRAGMA table_info(refresh_tokens)").all().map((c) => c.name);
 if (!existingRtCols.includes("userId")) db.exec("ALTER TABLE refresh_tokens ADD COLUMN userId TEXT");
+// One-time migration: hash any refresh tokens still stored in plaintext (JWTs contain dots, digests do not)
+{
+  const crypto = require("crypto");
+  const plain = db.prepare("SELECT token FROM refresh_tokens WHERE token LIKE '%.%'").all();
+  const upd = db.prepare("UPDATE OR REPLACE refresh_tokens SET token = ? WHERE token = ?");
+  for (const r of plain) upd.run(crypto.createHash("sha256").update(r.token).digest("hex"), r.token);
+}
 
 // Suppliers migration: drop NOT NULL on lightningAddress (SQLite requires table recreation) and add btcAddress
 const existingSupplierCols = db.prepare("PRAGMA table_info(suppliers)").all();
